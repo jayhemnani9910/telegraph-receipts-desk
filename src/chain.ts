@@ -6,7 +6,11 @@ export type Run = { start: string; payments: Payment[]; uusdc: string };
 
 const MAX_PAGES = 20;
 
-// x402 payments are test USDC transfers from the wallet to the Diamond, newest first.
+// Until Nov 30, 2026 calls were paid over x402: test USDC sent to this Diamond, one transfer per call. Calls since are
+// paid from escrow on the new Diamond and are not on-chain one by one; the node's ledger account covers those.
+export const X402_PAYEE = "0x3624EB012B5E998BB57B6bE6C9Cfc9c4bc5eb99b";
+
+// x402 payments, newest first.
 export async function paymentsToTelegraph(address: string): Promise<Payment[]> {
   const payments: Payment[] = [];
   let next: Record<string, string> | null = {};
@@ -17,7 +21,7 @@ export async function paymentsToTelegraph(address: string): Promise<Payment[]> {
     const body: any = await res.json();
     for (const t of body.items ?? []) {
       const token = String(t.token?.address_hash ?? t.token?.address ?? "").toLowerCase();
-      if (token !== config.usdc.toLowerCase() || String(t.to?.hash).toLowerCase() !== config.diamond.toLowerCase()) continue;
+      if (token !== config.usdc.toLowerCase() || String(t.to?.hash).toLowerCase() !== X402_PAYEE.toLowerCase()) continue;
       payments.push({ at: t.timestamp, tx: t.transaction_hash, uusdc: String(t.total?.value ?? "0") });
     }
     next = body.next_page_params ?? null;

@@ -24,7 +24,7 @@ Both apps work end to end and buy through Telegraph V2's canonical ask, with on-
 - **Registry miner trial, Nov 4, 2026:** TxLens got 14 of 14 calls right and DataWire 9 of 12 in the same comparison, across six US, UK and German companies, so TxLens now goes first.
 - **Tests:** 58 automated tests run with `npm test`, with no wallet or network.
 - **All calls from Nov 1 to 4, 2026 (`data/ledger.jsonl`, includes other Intents we tested):** 131 calls, 103 delivered. 2 returned HTTP 402, 18 returned HTTP 500, 8 returned HTTP 503. Most of the 503s are miners refusing a request before any payment, during our trial.
-- **Cost:** $0.01 for each delivered check. A failed call's payment stays in escrow as credit, and a 200 with a bad answer is still billed.
+- **Cost:** $0.01 for each delivered check, paid from escrow. A failed call is not billed; a 200 with a bad answer is.
 - **Time per delivered check:** median 16 seconds, 90th percentile 22 seconds. The first run of the day can take minutes while the sanctions lists download.
 - **Proof:** `npm run reconcile -- --wallet=0x64B27BdfF2119ba557b9F19c5B1229FDCA312D09 --hours=24` lists the demo wallet's payments, and works for any wallet with no key needed. Each pack and claim links every payment on Etherscan.
 

@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync, rmSync } from "node:fs";
 import { createPublicClient, erc20Abi, formatUnits, http } from "viem";
 import { config } from "../src/config.ts";
-import { createPayer, escrowBalance } from "../src/telegraph.ts";
+import { createPayer, escrowBalance, ledgerAccount } from "../src/telegraph.ts";
 import { chargedWithoutAmount, settled } from "../src/evidence.ts";
 import { groupRuns, paymentsToTelegraph } from "../src/chain.ts";
 import { buildPack, parseEntity } from "../apps/legal/pack.ts";
@@ -14,7 +14,7 @@ const HOSTED_MAX_ENTITIES = 3;
 const LOCAL_MAX_ENTITIES = 5;
 const HOSTED_RUNS_PER_WINDOW = 5;
 const HOSTED_WINDOW_MS = 10 * 60_000;
-const HOSTED_MIN_USDC = 200_000n; // $0.20: enough for the largest run, with failed calls
+const HOSTED_MIN_USDC = 200_000n; // $0.20 in escrow: enough for the largest run
 const MAX_NAME_LENGTH = 200;
 const LEDGER_CACHE_MS = 60_000;
 // When the maintainer ran the hosted demo for tests and the demo video (UTC start-time prefixes); those runs are labelled.
@@ -74,7 +74,7 @@ export function createApi({ hosted }: { hosted: boolean }) {
     if (!hosted) return;
     const ip = String(req.headers["x-forwarded-for"] ?? "unknown").split(",")[0];
     if (!underLimit(ip)) throw new Refused(`Limit reached: ${HOSTED_RUNS_PER_WINDOW} paid runs per 10 minutes. Nothing bought. Try again later, or run it yourself from the repository.`);
-    if ((await usdcBalance()) < HOSTED_MIN_USDC) throw new Refused("The demo wallet is out of test USDC. Nothing bought. Run it yourself from the repository with a free wallet.");
+    if ((await escrowBalance(address)) < HOSTED_MIN_USDC) throw new Refused("The demo wallet has run out of escrow. Nothing bought. Run it yourself from the repository with a free wallet.");
   };
 
   // Hosted: drafts can hold what someone typed, so they leave with the response and nothing stays on disk.
@@ -109,7 +109,9 @@ export function createApi({ hosted }: { hosted: boolean }) {
   const ledger = async () => {
     if (ledgerCache && Date.now() - ledgerCache.at < LEDGER_CACHE_MS) return ledgerCache.body;
     const runs = groupRuns(await paymentsToTelegraph(address)).map((r) => ({ ...r, ownTest: !hosted || OWN_TEST_TIMES.some((t) => r.start.startsWith(t)) }));
-    const body = { address, runs, escrow: formatUnits(await escrowBalance(address), 6), source: config.blockscoutApi, ownTestTimes: OWN_TEST_TIMES, readAt: new Date().toISOString() };
+    const account = await ledgerAccount(address);
+    const escrowCalls = { deposited: formatUnits(BigInt(account.deposited ?? 0), 6), charged: formatUnits(BigInt(account.charged ?? 0) + BigInt(account.unbilled ?? 0), 6) };
+    const body = { address, runs, escrow: formatUnits(BigInt(account.available ?? 0), 6), escrowCalls, nodeUrl: config.nodeUrl, source: config.blockscoutApi, ownTestTimes: OWN_TEST_TIMES, readAt: new Date().toISOString() };
     ledgerCache = { at: Date.now(), body };
     return body;
   };

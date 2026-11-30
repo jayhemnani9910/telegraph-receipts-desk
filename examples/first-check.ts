@@ -25,8 +25,8 @@ record(`first-check:${intent}`, airport, result);
 
 if (result.status !== 200) {
   console.log(`Telegraph said: HTTP ${result.status} ${JSON.stringify(result.body).slice(0, 200)}`);
-  if (result.status === 402) console.log("Nothing was paid. Usually this means no test USDC on this chain: npm run balance, then npm run mint.");
-  if (result.payment) console.log(`Your payment is not lost: it stays in escrow. ${config.explorerTxUrl}${result.payment.transaction}`);
+  if (result.status === 402) console.log("Nothing was paid. Usually this means no escrow balance: npm run balance, then npm run deposit.");
+  else console.log("A failed call is not billed.");
   process.exit(1);
 }
 
@@ -42,5 +42,5 @@ console.log(`Verdict:        ${verdict}`);
 
 // 4. The proof you keep.
 console.log(`Receipt:        ${result.receipt?.receipt_hash ?? "none"}`);
-console.log(`Payment:        ${config.explorerTxUrl}${result.receipt?.tx_hash ?? result.payment?.transaction}`);
+console.log(`Paid:           ${result.receipt ? `${result.receipt.amount_uusdc} uUSDC from escrow, charged in epoch ${result.receipt.epoch_id}` : "no receipt"}`);
 console.log(`Raw answer:     ${config.nodeUrl}/engine/v1/signal/${signal_hash}`);

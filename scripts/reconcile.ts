@@ -7,6 +7,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { formatUnits } from "viem";
 import { config, privateKey } from "../src/config.ts";
 import { escrowBalance } from "../src/telegraph.ts";
+import { X402_PAYEE } from "../src/chain.ts";
 import { readLedger } from "../src/ledger.ts";
 
 const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
@@ -59,14 +60,15 @@ async function readTransfers() {
 }
 
 if (otherWallet) {
-  // x402 payments are USDC transfers to the Diamond.
-  const paid = onchain.filter((t) => t.to.toLowerCase() === config.diamond.toLowerCase());
+  // x402 payments (until Nov 30, 2026) are USDC transfers to the old Diamond; escrow deposits go to the current one.
+  const paid = onchain.filter((t) => t.to.toLowerCase() === X402_PAYEE.toLowerCase());
+  for (const t of onchain.filter((t) => t.to.toLowerCase() === config.diamond.toLowerCase())) console.log(`ESCROW DEPOSIT ${t.value} uUSDC  ${config.explorerTxUrl}${t.tx}`);
   console.log(`Last ${hours}h  wallet ${address}: ${paid.length} payments to Telegraph, ${paid.reduce((s, t) => s + t.value, 0n)} uUSDC`);
   for (const t of paid) {
     const { timestamp } = await client.getBlock({ blockNumber: t.block });
     console.log(`${new Date(Number(timestamp) * 1000).toISOString()}  ${t.value} uUSDC  ${config.explorerTxUrl}${t.tx}`);
   }
-  console.log(`Escrow balance ${formatUnits(await escrowBalance(address), 6)} USDC. x402 payments land there: delivered calls are charged at the next epoch close, failed ones stay.`);
+  console.log(`Escrow available ${formatUnits(await escrowBalance(address), 6)} USDC. Escrow calls are charged at the next epoch close and are not on-chain one by one.`);
   process.exit(0);
 }
 
@@ -74,15 +76,18 @@ const ledger = readLedger().filter((e) => Date.parse(e.at) / 1000 >= since);
 const ledgerTx = new Set(ledger.map((e) => e.tx_hash).filter(Boolean));
 const chainTx = new Set(onchain.map((t) => t.tx));
 
-const unreceipted = onchain.filter((t) => !ledgerTx.has(t.tx));
+// Escrow deposits are funding, not calls, so they have no receipt.
+const deposits = onchain.filter((t) => t.to.toLowerCase() === config.diamond.toLowerCase());
+const unreceipted = onchain.filter((t) => !ledgerTx.has(t.tx) && !deposits.includes(t));
 const unsettled = ledger.filter((e) => e.paid && e.tx_hash && !chainTx.has(e.tx_hash));
 const chargedOnFailure = ledger.filter((e) => e.status !== 200 && e.paid);
 const total = onchain.reduce((s, t) => s + t.value, 0n);
 
 console.log(`Last ${hours}h  wallet ${address}`);
-console.log(`on-chain transfers ${onchain.length} (${total} uUSDC)  ledger calls ${ledger.length}  matched ${onchain.length - unreceipted.length}`);
+console.log(`on-chain transfers ${onchain.length} (${total} uUSDC)  ledger calls ${ledger.length}  matched ${onchain.length - unreceipted.length - deposits.length}`);
+for (const t of deposits) console.log(`ESCROW DEPOSIT ${t.value} uUSDC  ${config.explorerTxUrl}${t.tx}`);
 for (const t of unreceipted) console.log(`NO RECEIPT   ${t.value} uUSDC to ${t.to}  ${config.explorerTxUrl}${t.tx}`);
 for (const e of unsettled) console.log(`NOT ON-CHAIN ${e.label}  ${e.receipt_hash}  ${e.tx_hash}`);
 for (const e of chargedOnFailure) console.log(`PAID ON ERROR ${e.status} ${e.label}  ${config.explorerTxUrl}${e.tx_hash}`);
 if (!unreceipted.length && !unsettled.length && !chargedOnFailure.length) console.log("All transfers match the ledger.");
-console.log(`Escrow balance ${formatUnits(await escrowBalance(address), 6)} USDC (failed calls stay there; recent delivered calls until the next epoch close).`);
+console.log(`Escrow available ${formatUnits(await escrowBalance(address), 6)} USDC (what calls may still spend, per the node's ledger).`);

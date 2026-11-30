@@ -4,6 +4,11 @@ All notable changes to this project are written down here. The format follows [K
 
 ## [Unreleased]
 
+### Changed
+
+- Calls are paid from escrow. On Nov 30, 2026 the node stopped offering x402 "exact" payments on Ethereum Sepolia and moved to a new contract (`0x72a7…a08b`), so every paid call failed before payment. New `npm run deposit` funds escrow once; each call then signs a message for $0.01. Failed calls are not billed.
+- The public ledger tab and `npm run reconcile` keep the earlier x402 payments and add the node's escrow account.
+
 ## [0.3.0] - 2026-11-13
 
 ### Added

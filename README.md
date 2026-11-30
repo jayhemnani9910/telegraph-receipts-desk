@@ -44,9 +44,9 @@ To buy answers, see [Run it yourself](#run-it-yourself).
 ## How it works
 
 1. **Get the official answer.** It's free. FAA status, sanctions lists, GLEIF and SEC EDGAR are read directly.
-2. **Buy the same answer through Telegraph.** Each call names the Intent and its typed params, so a bad request is refused before any payment. The node's price is $0.01 per call, paid over x402.
+2. **Buy the same answer through Telegraph.** Each call names the Intent and its typed params, so a bad request is refused before any payment. The node's price is $0.01 per call, paid from an escrow balance you fund once. A call that fails is not billed.
 3. **Compare.** Each answer is marked `confirmed`, `contradicted`, `unconfirmed` or `network failed`. An answer we can't compare is `unconfirmed`, not a guess. Findings in a pack or claim always come from the official source, with its URL and timestamp.
-4. **Keep the receipt.** Every paid call goes in `data/ledger.jsonl` with its receipt hash and transaction. Each pack or claim links its payment on Etherscan and the node's own record of the answer (`GET /engine/v1/signal/<hash>`), which shows the paying wallet, the miner and the transaction.
+4. **Keep the receipt.** Every paid call goes in `data/ledger.jsonl` with its receipt hash. Each pack or claim links the node's own record of the answer (`GET /engine/v1/signal/<hash>`), which shows the paying wallet and the miner.
 
 Both apps ask a few known-good miners by ID first, then fall back to routing. A miner that can't take the request is refused before payment, so that costs nothing.
 
@@ -60,10 +60,11 @@ npm run wallet:new     # creates a test wallet in .env and prints its address
 
 Fund it, both free:
 1. Send the address a little Sepolia ETH from <https://sepolia-faucet.pk910.de>. Minting needs it for gas.
-2. Mint test USDC, then buy your first answer:
+2. Mint test USDC, move some into escrow, then buy your first answer:
 
 ```bash
 npm run mint                 # 10 test USDC (amount: npm run mint -- 20)
+npm run deposit              # 5 of them into escrow, which pays for calls
 npm run first-check -- JFK   # $0.01
 ```
 
@@ -97,16 +98,17 @@ New to Telegraph? The [tutorial](docs/tutorial.md) goes through each step with s
 | `npm run first-check -- JFK` | $0.01 | Buys one answer and checks it against the FAA; the [tutorial](docs/tutorial.md) walks through it |
 | `npm test` | free | Runs the tests, with no wallet or network |
 | `npm run balance` | free | ETH, test USDC and escrow balance of the wallet |
+| `npm run deposit -- 5` | gas only | Moves test USDC into escrow on the Telegraph contract; `-- 5 0x...` funds another wallet's escrow |
 | `npm run rankings` | free | Supply, operators and top-ranked miners for every Intent the probe covers |
 | `npm run probe -- --dry` | free | Fetches the independent truth values only |
 | `npm run probe` | ~$0.21 testnet USDC | Asks every known-answer question through Telegraph, grades it, saves receipts |
 | `npm run probe -- --mission=legal` | ~$0.08 testnet USDC | Same, one mission only |
 | `npm run probe -- --regrade=data/probe/<file>.json` | free | Grades a saved run again |
-| `npm run reconcile -- --hours=1` | free | Matches every on-chain USDC transfer from the wallet to a ledger entry; flags transfers with no receipt and failed calls whose payment stays in escrow |
-| `npm run reconcile -- --wallet=0x... --hours=24` | free | Lists any wallet's payments to Telegraph with time and tx link, plus its escrow balance; no key needed |
+| `npm run reconcile -- --hours=1` | free | Matches every on-chain USDC transfer from the wallet to a ledger entry; lists escrow deposits and flags transfers with no receipt |
+| `npm run reconcile -- --wallet=0x... --hours=24` | free | Lists any wallet's x402 payments and escrow deposits with time and tx link, plus its escrow balance; no key needed |
 
 Outputs:
-- `data/ledger.jsonl`: one line per paid call, keyed by `receipt_hash`; `tx_hash` falls back to the x402 settlement when Telegraph sends no receipt
+- `data/ledger.jsonl`: one line per paid call, keyed by `receipt_hash`; `tx_hash` is set only for x402 calls made before Nov 30, 2026
 - `data/probe/<time>.json`: full answers, receipts and Etherscan links
 
 ## Legal: diligence pack
@@ -127,7 +129,7 @@ For each entity the agent buys, through Telegraph:
 - for companies, an LEI registry lookup (`CORPORATE_REGISTRY_LOOKUP_GENERAL`) and, for SEC registrants, the latest annual report (`REGULATORY_FILING_MONITOR_GENERAL`)
 
 Output in `data/packs/<time>/`:
-- `pack.md`: findings per entity, the limits of each check, an invoice with every receipt and Etherscan link, and a list of network answers that were wrong, and failed calls that took a payment
+- `pack.md`: findings per entity, the limits of each check, an invoice with every receipt, and a list of network answers that were wrong, and failed calls that took a payment
 - `pack.json`: the same, with the full network answers
 
 Costs $0.01 testnet USDC per check, up to 3 checks per company.
@@ -196,7 +198,9 @@ vercel deploy --prebuilt --prod
 
 ## Failed calls and escrow
 
-On V2 an x402 payment settles on-chain before the miner is called, and lands in your escrow balance on the Diamond. Delivered calls are charged against it at the next epoch close, so what stays is the amount of the calls that failed. Those show on-chain with no receipt, and are not lost: spend them with the escrow payment scheme, or withdraw them. `npm run balance` and `npm run reconcile` show the balance; right after a run it also includes that run's delivered calls until the epoch closes.
+Calls are paid from escrow: `npm run deposit` moves test USDC to the Telegraph contract once, and each call signs a message authorizing $0.01 from that balance. Delivered calls are charged at the next epoch close (about 3 hours on the testnet); a call that fails is not billed. Escrow calls have no per-call transaction: the receipt hash is the proof, and `GET /v1/blocks/<epoch>/deliveries/<receipt>` on the node returns it with a Merkle proof once the epoch closes. `npm run balance` shows what is left.
+
+Until Nov 30, 2026 the node took x402 payments on Ethereum Sepolia, one on-chain transfer per call to the previous contract (`0x3624…b99b`). It no longer offers that on Ethereum Sepolia, and the contract changed, so this app now pays from escrow. The older runs and their transactions stay in `data/ledger.jsonl` and on the public ledger tab.
 
 ## Tests
 

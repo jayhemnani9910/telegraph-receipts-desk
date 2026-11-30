@@ -1,6 +1,3 @@
-import { decodePaymentResponseHeader, wrapFetchWithPayment, x402Client } from "@x402/fetch";
-import { ExactEvmScheme, toClientEvmSigner } from "@x402/evm";
-import { createPublicClient, http, parseAbi } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { config, privateKey } from "./config.ts";
 
@@ -22,8 +19,9 @@ export type AskResult = {
   status: number;
   body: any;
   receipt: Receipt | null;
-  // x402 settlement, present whenever the payment was settled (even if the call itself failed).
-  payment: ReturnType<typeof decodePaymentResponseHeader> | null;
+  // Only the earlier x402 rail set this, for a call that failed after paying. Escrow calls leave it null: a failed
+  // escrow call is not billed.
+  payment: { success: boolean; transaction?: string; amount?: string } | null;
   durationMs: number;
 };
 
@@ -33,15 +31,11 @@ const getJson = async (path: string) => {
   return res.json();
 };
 
-// x402 payments settle before the miner is called and land here. Delivered calls are charged at the next epoch
-// close, so what stays is the amount of the calls that failed. Spendable with the escrow scheme, or withdrawn.
-export const escrowBalance = (address: `0x${string}`) =>
-  createPublicClient({ transport: http(config.rpcUrl) }).readContract({
-    address: config.diamond,
-    abi: parseAbi(["function escrowBalance(address) view returns (uint256)"]),
-    functionName: "escrowBalance",
-    args: [address],
-  });
+// The node's escrow account for a wallet: deposited, charged, unbilled and available, in uUSDC strings.
+export const ledgerAccount = (address: string): Promise<Record<string, any>> => getJson(`/v1/ledger/account/${address.toLowerCase()}`);
+
+// What this wallet can still spend from escrow, in uUSDC.
+export const escrowBalance = async (address: string) => BigInt((await ledgerAccount(address)).available ?? 0);
 
 // Free discovery
 export const listIntents = () => getJson("/engine/v1/intents");
@@ -52,37 +46,55 @@ export const listMiners = (intent?: string) =>
 const decodeHeader = (value: string | null) =>
   value ? JSON.parse(Buffer.from(value, "base64").toString("utf8")) : null;
 
-// Paid client: x402 "exact" scheme only, with a per-call cap and a per-run budget.
+// Paid client: pays from escrow (the node no longer offers x402 "exact" on Ethereum Sepolia), with a per-call cap
+// and a per-run budget. A call that fails is not billed. See https://anjoman.ai/docs/using/escrow-inference
 export function createPayer() {
   const account = privateKeyToAccount(privateKey());
+  const from = account.address.toLowerCase();
   let spent = 0n;
 
-  const client = x402Client.fromConfig({
-    schemes: [{ network: config.network, client: new ExactEvmScheme(toClientEvmSigner(account)) }],
-    spendControls: {
-      maxAmountPerPayment: false,
-      allowedAssets: [{ network: config.network, asset: config.usdc, maxAmountPerPayment: config.maxPerCallUusdc.toString() }],
-    },
-  });
-  client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
-    const amount = BigInt(selectedRequirements.amount);
-    if (spent + amount > config.maxPerRunUusdc) {
-      return { abort: true, reason: `run budget ${config.maxPerRunUusdc} uUSDC would be exceeded` };
-    }
-    spent += amount;
-  });
-
-  const paidFetch = wrapFetchWithPayment(fetch, client);
-
-  const post = async (path: string, body: unknown): Promise<AskResult> => {
-    const started = Date.now();
-    const res = await paidFetch(`${config.nodeUrl}${path}`, {
+  const send = (path: string, body: string, payment?: string) =>
+    fetch(`${config.nodeUrl}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...(payment && { "X-PAYMENT": payment }) },
+      body,
     });
+
+  // Signs the node's escrow template as given, filling in only the wallet, nonce and a validity window under 2 minutes.
+  const authorize = async (offer: any) => {
+    const template: string = offer.extra.message;
+    const value = template.match(/Amount:\s*(\d+)\s*uUSDC/)?.[1];
+    if (!value) throw new Error("escrow offer has no amount");
+    const amount = BigInt(value);
+    if (amount > config.maxPerCallUusdc) throw new Error(`price ${amount} uUSDC is over the per-call cap ${config.maxPerCallUusdc}`);
+    if (spent + amount > config.maxPerRunUusdc) throw new Error(`run budget ${config.maxPerRunUusdc} uUSDC would be exceeded`);
+    const now = Math.floor(Date.now() / 1000);
+    const authorization = { from, to: offer.payTo, value, validAfter: String(now - 5), validBefore: String(now + 100), nonce: crypto.randomUUID() };
+    const message = template
+      .replace("{from}", authorization.from)
+      .replace("{nonce}", authorization.nonce)
+      .replace("{validAfter}", authorization.validAfter)
+      .replace("{validBefore}", authorization.validBefore);
+    const signature = await account.signMessage({ message });
+    const payload = { x402Version: 2, scheme: "escrow", network: offer.network, payload: { signature, authorization } };
+    return { amount, header: Buffer.from(JSON.stringify(payload)).toString("base64") };
+  };
+
+  const post = async (path: string, request: unknown): Promise<AskResult> => {
+    const started = Date.now();
+    const body = JSON.stringify(request);
+    let res = await send(path, body);
+    if (res.status === 402) {
+      const challenge: any = await res.json();
+      const offer = challenge.accepts?.find((a: any) => a.scheme === "escrow" && a.network === config.network);
+      if (!offer) throw new Error(`the node offers no escrow payment on ${config.network}`);
+      const { amount, header } = await authorize(offer);
+      spent += amount;
+      res = await send(path, body, header);
+      // Refused before delivery (balance, nonce, window): nothing billed.
+      if (res.status === 402) spent -= amount;
+    }
     const text = await res.text();
-    const paymentHeader = res.headers.get("payment-response");
     let parsed: any = text;
     try {
       parsed = JSON.parse(text);
@@ -92,8 +104,8 @@ export function createPayer() {
     return {
       status: res.status,
       body: parsed,
-      receipt: decodeHeader(res.headers.get("x-telegraph-receipt")),
-      payment: paymentHeader ? decodePaymentResponseHeader(paymentHeader) : null,
+      receipt: decodeHeader(res.headers.get("x-payment-response") ?? res.headers.get("x-telegraph-receipt")),
+      payment: null,
       durationMs: Date.now() - started,
     };
   };

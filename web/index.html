@@ -224,8 +224,9 @@ async function loadLedger() {
     $("ledger-results").innerHTML = `<section class="panel">
       <p class="summary"><b>${l.runs.length}</b> runs, <b>${checks}</b> paid checks, <b>${usd(total)}</b> in test USDC, from wallet
         <a class="mono" href="${esc(explorer.replace("/tx/", "/address/") + l.address)}" target="_blank" rel="noopener">${esc(l.address.slice(0, 6))}…${esc(l.address.slice(-4))}</a>.
-        ${outside.length} ${outside.length === 1 ? "run is" : "runs are"} outside the maintainer's test times (UTC: ${esc(l.ownTestTimes.join(", "))}). Escrow now: ${Number(l.escrow).toFixed(2)} USDC.</p>
-      <p class="hint">"Visitor run" means it started outside those times; it could still be the maintainer. Payments that failed stay in escrow and are listed too. Source: <a href="${esc(l.source)}" target="_blank" rel="noopener">Blockscout</a>, read ${esc(l.readAt.slice(0, 16).replace("T", " "))} UTC.</p>
+        ${outside.length} ${outside.length === 1 ? "run is" : "runs are"} outside the maintainer's test times (UTC: ${esc(l.ownTestTimes.join(", "))}). </p>
+      <p class="summary">Since Nov 30, 2026 calls are paid from escrow, so they are not on-chain one by one. The node's ledger for this wallet: <b>${Number(l.escrowCalls.deposited).toFixed(2)}</b> USDC deposited, <b>${Number(l.escrowCalls.charged).toFixed(2)}</b> USDC charged for calls, <b>${Number(l.escrow).toFixed(2)}</b> USDC left (<a href="${esc(l.nodeUrl + "/v1/ledger/account/" + l.address.toLowerCase())}" target="_blank" rel="noopener">node account</a>).</p>
+      <p class="hint">The table lists the x402 payments made before that. "Visitor run" means it started outside those times; it could still be the maintainer. Payments that failed stay in escrow and are listed too. Source: <a href="${esc(l.source)}" target="_blank" rel="noopener">Blockscout</a>, read ${esc(l.readAt.slice(0, 16).replace("T", " "))} UTC.</p>
       <div class="table"><table>
         <tr><th>Run started</th><th>Payments</th><th>Total</th><th>Who</th><th>Payment txs</th></tr>
         ${rows.join("") || '<tr><td colspan="5">No payments yet.</td></tr>'}

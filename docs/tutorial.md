@@ -4,7 +4,7 @@ Time: about 15 minutes. Cost: free test tokens only. You need Node 20.12+ and a 
 
 By the end you will have:
 - looked up what a Telegraph Intent expects, for free
-- paid for an answer over x402 from a throwaway wallet
+- paid for an answer from escrow, from a throwaway wallet
 - compared that answer with an official source
 - kept the receipt, and found the payment on-chain
 - changed the example to check something else
@@ -31,20 +31,21 @@ npm run wallet:new
 
 ## 2. Get test tokens
 
-Payments use a test USDC that anyone can mint. Minting is an on-chain transaction, so it needs a little Sepolia ETH for gas. Paying for calls does not: x402 payments are gasless for the payer.
+Payments use a test USDC that anyone can mint. Minting and the escrow deposit are on-chain transactions, so they need a little Sepolia ETH for gas. Paying for calls does not: each call only signs a message.
 
 1. Open <https://sepolia-faucet.pk910.de>, paste your address and mine until you reach the 0.05 SepETH minimum, then claim. It took us about a minute; speed depends on your machine.
-2. Mint and check:
+2. Mint, move 5 USDC into escrow, and check:
 
 ```bash
 npm run mint       # 10 test USDC
+npm run deposit    # 5 of them into escrow
 npm run balance
 ```
 
 ```
 ETH  0.05
-USDC 10  (~1000 calls at $0.01)
-Escrow 0  (failed calls stay here; delivered calls are charged at the next epoch close)
+USDC 5  (~500 calls at $0.01)
+Escrow 5  (available for calls; top up with npm run deposit)
 ```
 
 ## 3. See what an Intent expects, for free
@@ -143,24 +144,20 @@ The FAA feed listed a closure at LAS at the time, but only for private planes, s
 ## 6. Find your payment
 
 ```bash
-npm run reconcile -- --hours=1
+npm run balance
 ```
 
 ```
-on-chain transfers 2 (20000 uUSDC)  ledger calls 2  matched 2
-All transfers match the ledger.
-Escrow balance 0.02 USDC (failed calls stay there; recent delivered calls until the next epoch close).
+Escrow 4.99  (available for calls; top up with npm run deposit)
 ```
 
-This matches every USDC transfer from your wallet on-chain against `data/ledger.jsonl`, the local record of each paid call. It costs nothing.
+Each call is paid from your escrow balance on the Telegraph contract, so there is no transaction per call. The proof is the receipt hash that `first-check` printed, also kept in `data/ledger.jsonl`:
 
-**Where the money goes.** An x402 payment settles on-chain before the miner is called, and lands in your escrow balance on the Telegraph contract:
-
-- A delivered call is charged against it at the next epoch close.
-- A failed call is never charged, so its amount stays there as credit. It shows on-chain with no receipt, which looks alarming but is expected.
+- A delivered call is charged at the next epoch close, about 3 hours on the testnet. After that, `https://devnode.telegraphprotocol.com/v1/blocks/<epoch>/deliveries/<receipt>` returns your call with a Merkle proof.
+- A failed call is not billed.
 - A `200` with a useless answer counts as delivered, and is billed.
 
-So escrow rises right after a run and falls after the epoch closes. Spend what remains with the escrow payment scheme, or withdraw it. See [Pay per Request](https://anjoman.ai/docs/using/x402-inference) and [Pay from Escrow](https://anjoman.ai/docs/using/escrow-inference).
+`npm run reconcile -- --hours=1` matches every USDC transfer from your wallet on-chain (your deposit, here) against `data/ledger.jsonl`. See [Pay from Escrow](https://anjoman.ai/docs/using/escrow-inference).
 
 ## 7. Check something else
 
@@ -197,10 +194,9 @@ These all came up in our own runs.
 |---|---|---|
 | `No wallet in .env` | You have not created one yet | `npm run wallet:new` |
 | `has no Sepolia ETH for gas` | Minting needs a little gas | Step 2, the faucet |
-| `HTTP 402` from `first-check`, or `network failed` with status 402 in `data/ledger.jsonl` | Nothing was paid, usually because the wallet has no test USDC | `npm run balance`, then `npm run mint`. We also saw it once from a funded wallet on one named miner; try again or let the node route |
+| `HTTP 402` from `first-check`, or `network failed` with status 402 in `data/ledger.jsonl` | Nothing was paid, usually because the wallet has no escrow balance | `npm run balance`, then `npm run deposit` (and `npm run mint` first if it has no test USDC). We also saw it once from a funded wallet on one named miner; try again or let the node route |
 | `400 invalid_params` | Your params do not match the Intent. Free | Read the Intent schema in step 3 |
 | `503 no_compatible_miner` | That miner cannot take this request. Free | Try another miner, or drop the miner ID |
-| `HTTP 500` and a transaction on-chain with no receipt | The miner failed after the payment settled | Not lost: it stays in escrow. See step 6 |
 | `200`, but fields are `null` | Delivered, with little or nothing usable. Billed | Read `field_status`, and treat it as unconfirmed |
 | Escrow went up after a successful run | Normal until the epoch closes | Check again later |
 | `UND_ERR_CONNECT_TIMEOUT` before anything is bought | An official source timed out | Run it again |
